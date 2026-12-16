@@ -47,7 +47,7 @@ func RegisterTransportDialer(protocol string, dialer dialFunc) error {
 
 // Dial dials a internet connection towards the given destination.
 func Dial(ctx context.Context, dest net.Destination, streamSettings *MemoryStreamConfig) (stat.Connection, error) {
-	if w := ThroneWiringFromContext(ctx); w != nil && w.Lifetime != nil && w.Lifetime.Err() != nil {
+	if w := RebWiringFromContext(ctx); w != nil && w.Lifetime != nil && w.Lifetime.Err() != nil {
 		return nil, w.Lifetime.Err()
 	}
 	if dest.Network == net.Network_TCP {
@@ -108,7 +108,7 @@ func LookupForIP(domain string, strategy DomainStrategy, localAddr net.Address) 
 }
 
 // LookupForIPWithClient resolves domain through an explicit DNS client. It backs
-// LookupForIP, Throne's outbound domain resolution (using the wired throne-dns
+// LookupForIP, RebConnect's outbound domain resolution (using the wired rebconnect-dns
 // resolver) and every caller holding its own instance's client.
 func LookupForIPWithClient(client dns.Client, domain string, strategy DomainStrategy, localAddr net.Address) ([]net.IP, error) {
 	if client == nil {
@@ -250,7 +250,7 @@ func checkAddressPortStrategy(ctx context.Context, dest net.Destination, sockopt
 
 // DialSystem calls system dialer to create a network connection.
 func DialSystem(ctx context.Context, dest net.Destination, sockopt *SocketConfig) (net.Conn, error) {
-	wiring := ThroneWiringFromContext(ctx)
+	wiring := RebWiringFromContext(ctx)
 	if wiring == nil || wiring.Lifetime == nil {
 		return dialSystem(ctx, dest, sockopt, wiring)
 	}
@@ -271,7 +271,7 @@ func DialSystem(ctx context.Context, dest net.Destination, sockopt *SocketConfig
 	return conn, err
 }
 
-func dialSystem(ctx context.Context, dest net.Destination, sockopt *SocketConfig, wiring *ThroneWiring) (net.Conn, error) {
+func dialSystem(ctx context.Context, dest net.Destination, sockopt *SocketConfig, wiring *RebWiring) (net.Conn, error) {
 	var src net.Address
 	outbounds := session.OutboundsFromContext(ctx)
 	var outboundName string
@@ -287,36 +287,36 @@ func dialSystem(ctx context.Context, dest net.Destination, sockopt *SocketConfig
 			origTargetAddr = ob.Target.Address
 		}
 	}
-	// Throne per-instance egress wiring (dynamic interface finder + outbound
+	// RebConnect per-instance egress wiring (dynamic interface finder + outbound
 	// DNS resolver), injected onto the instance after core.New. It is nil for
 	// validation and latency/URL-test instances, which fall back to the plain
 	// dial path below.
 	var (
-		throneResolver dns.Client
-		throneStrategy DomainStrategy
+		rebconnectResolver dns.Client
+		rebconnectStrategy DomainStrategy
 		bindIface      string
 		bindMark       uint32
 		bindActive     bool
 	)
 	if wiring != nil {
-		throneResolver, throneStrategy = wiring.dnsResolution()
+		rebconnectResolver, rebconnectStrategy = wiring.dnsResolution()
 		// A pinned sockopt.interface comes back as bindIface, so the fold-in below keeps it.
 		bindIface, bindMark, bindActive = wiring.bindState(sockopt)
 	}
 
 	// With no default interface, a non-loopback dial would leak onto the default route - under TUN, back into the tun.
 	if bindActive && bindIface == "" && !isLoopbackDestination(dest) {
-		return nil, errors.New("throne: no default interface available to bind egress")
+		return nil, errors.New("rebconnect: no default interface available to bind egress")
 	}
 
 	// Ahead of every branch below: callers handing us a SocketConfig the wiring never
-	// registered (or none at all) would otherwise dial unbound. See ThroneWiring.
+	// registered (or none at all) would otherwise dial unbound. See RebWiring.
 	// Loopback is exempt for the same reason the per-OS appliers skip it.
 	if bindActive && bindIface != "" && !isLoopbackDestination(dest) {
 		sockopt = withEgressBind(sockopt, bindIface, bindMark)
 	}
 
-	if sockopt == nil && throneResolver == nil {
+	if sockopt == nil && rebconnectResolver == nil {
 		return effectiveSystemDialer.Dial(ctx, src, dest, sockopt)
 	}
 
@@ -332,18 +332,18 @@ func dialSystem(ctx context.Context, dest net.Destination, sockopt *SocketConfig
 	}
 
 	// Resolve the outbound server domain. An explicit sockopt strategy (e.g.
-	// from a user's custom config) wins; otherwise, when throne-dns is wired,
+	// from a user's custom config) wins; otherwise, when rebconnect-dns is wired,
 	// resolve through it with the wired strategy. With neither, the domain is
 	// passed through to the system dialer unchanged (default behavior).
 	resolveStrategy := DomainStrategy_AS_IS
 	resolveClient := instanceDNS
-	throneResolved := false
+	rebconnectResolved := false
 	if sockopt != nil && sockopt.DomainStrategy.HasStrategy() {
 		resolveStrategy = sockopt.DomainStrategy
-	} else if throneResolver != nil {
-		resolveStrategy = throneStrategy
-		resolveClient = throneResolver
-		throneResolved = true
+	} else if rebconnectResolver != nil {
+		resolveStrategy = rebconnectStrategy
+		resolveClient = rebconnectResolver
+		rebconnectResolved = true
 	}
 
 	if resolveStrategy.HasStrategy() && dest.Address.Family().IsDomain() {
@@ -362,12 +362,12 @@ func dialSystem(ctx context.Context, dest net.Destination, sockopt *SocketConfig
 			}
 			errors.LogInfoInner(ctx, err, "failed to resolve ip for: ", dest.Address.Domain(), ", but continue due to USEIP* strategy")
 		} else if sockopt == nil || sockopt.HappyEyeballs == nil || sockopt.HappyEyeballs.TryDelayMs == 0 || sockopt.HappyEyeballs.MaxConcurrentTry == 0 || len(ips) < 2 || len(sockopt.DialerProxy) > 0 || dest.Network != net.Network_TCP {
-			// throne-dns answers in sing-box's cached order, so keeping that order holds one endpoint until the TTL expires.
-			if throneResolved && (sockopt == nil || len(sockopt.DialerProxy) == 0) {
+			// rebconnect-dns answers in sing-box's cached order, so keeping that order holds one endpoint until the TTL expires.
+			if rebconnectResolved && (sockopt == nil || len(sockopt.DialerProxy) == 0) {
 				return dialSerial(ctx, src, ips, dest, sockopt)
 			}
 			pick := 0
-			if !throneResolved {
+			if !rebconnectResolved {
 				pick = dice.Roll(len(ips))
 			}
 			dest.Address = net.IPAddress(ips[pick])

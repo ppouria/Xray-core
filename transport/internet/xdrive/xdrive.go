@@ -85,7 +85,7 @@ func streamConfig(streamSettings *internet.MemoryStreamConfig) (*Config, error) 
 }
 
 type spareRing struct {
-	// ctx carries the Throne egress wiring for the spare's own storage requests
+	// ctx carries the RebConnect egress wiring for the spare's own storage requests
 	ctx     context.Context
 	storage Storage
 	session string
@@ -214,10 +214,10 @@ func Dial(ctx context.Context, dest net.Destination, streamSettings *internet.Me
 
 	p := paramsFromConfig(config)
 
-	// the session outlives ctx, but its storage requests must still dial under the Throne egress wiring
+	// the session outlives ctx, but its storage requests must still dial under the RebConnect egress wiring
 	connCtx := context.Background()
-	if w := internet.ThroneWiringFromContext(ctx); w != nil {
-		connCtx = internet.ContextWithThroneWiring(connCtx, w)
+	if w := internet.RebWiringFromContext(ctx); w != nil {
+		connCtx = internet.ContextWithRebWiring(connCtx, w)
 	}
 
 	spare, warm := takeSpare(config, p)

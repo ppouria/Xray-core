@@ -12,10 +12,10 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-// ThroneWiring carries per-instance egress wiring that Throne injects onto a Xray
+// RebWiring carries per-instance egress wiring that RebConnect injects onto a Xray
 // instance after core.New (before Start): the egress conditions outbound sockets
 // dial under — the physical network interface they bind to and the fwmark they
-// carry — plus a dedicated DNS resolver ("throne-dns") and a domain strategy used
+// carry — plus a dedicated DNS resolver ("rebconnect-dns") and a domain strategy used
 // to resolve outbound server domains. A pointer to this struct is seeded into the
 // Xray instance context (see core.initInstanceWithConfig) so it can be read
 // without importing core, which would be an import cycle.
@@ -59,7 +59,7 @@ import (
 // All wiring is optional. Instances that never register an outbound or set egress
 // (validation, latency/URL tests) simply dial unbound and unmarked, exactly as
 // before this mechanism existed.
-type ThroneWiring struct {
+type RebWiring struct {
 	// Set at construction for short-lived probe instances, before workers can detach.
 	Lifetime     context.Context
 	mu           sync.RWMutex
@@ -89,7 +89,7 @@ func (b boundStream) bind(iface string, mark uint32) {
 // socket takes the wiring's mark, and its interface unless the config pins one.
 // Called once per outbound when the handler is built. If egress is already set it
 // is applied immediately; otherwise it is applied on the next SetEgress.
-func (w *ThroneWiring) RegisterOutbound(mss *MemoryStreamConfig) {
+func (w *RebWiring) RegisterOutbound(mss *MemoryStreamConfig) {
 	if mss == nil {
 		return
 	}
@@ -113,7 +113,7 @@ func (w *ThroneWiring) RegisterOutbound(mss *MemoryStreamConfig) {
 // bindState) instead of leaking egress onto the default route — which, under TUN,
 // is the tun itself. Passing 0 for mark leaves each outbound's own sockopt.mark
 // alone. Safe to call at runtime as the default route changes.
-func (w *ThroneWiring) SetEgress(name string, mark uint32) {
+func (w *RebWiring) SetEgress(name string, mark uint32) {
 	w.mu.Lock()
 	w.iface = name
 	w.mark = mark
@@ -130,13 +130,13 @@ func (w *ThroneWiring) SetEgress(name string, mark uint32) {
 // isPin reports whether name was chosen by a config rather than injected by
 // SetEgress, so a stale injected name (gRPC and Hysteria clients capture their
 // SocketConfig once) still follows a rebind. Callers hold w.mu.
-func (w *ThroneWiring) isPin(name string) bool {
+func (w *RebWiring) isPin(name string) bool {
 	pinned, seen := w.ifacePinned[name]
 	return name != "" && (pinned || !seen)
 }
 
 // noteIface is called with w.mu held for writing.
-func (w *ThroneWiring) noteIface(name string, pinned bool) {
+func (w *RebWiring) noteIface(name string, pinned bool) {
 	if w.ifacePinned == nil {
 		w.ifacePinned = make(map[string]bool)
 	}
@@ -179,7 +179,7 @@ func withEgressBind(sc *SocketConfig, iface string, mark uint32) *SocketConfig {
 }
 
 // SetDNS sets (a nil resolver clears) the outbound domain resolver and strategy.
-func (w *ThroneWiring) SetDNS(resolver dns.Client, strategy DomainStrategy) {
+func (w *RebWiring) SetDNS(resolver dns.Client, strategy DomainStrategy) {
 	w.mu.Lock()
 	w.dnsResolver = resolver
 	w.dnsStrategy = strategy
@@ -188,7 +188,7 @@ func (w *ThroneWiring) SetDNS(resolver dns.Client, strategy DomainStrategy) {
 
 // Clear resets the DNS wiring and marks binding inactive. It does not rewrite
 // already-registered outbounds; it is used only on teardown.
-func (w *ThroneWiring) Clear() {
+func (w *RebWiring) Clear() {
 	w.mu.Lock()
 	w.iface = ""
 	w.mark = 0
@@ -202,7 +202,7 @@ func (w *ThroneWiring) Clear() {
 // else the current egress interface), the mark, and whether binding is active, for
 // the DialSystem no-interface guard and its bind fallback. active is true once
 // SetEgress has been called; a "" name then means "no default interface right now".
-func (w *ThroneWiring) bindState(sc *SocketConfig) (iface string, mark uint32, active bool) {
+func (w *RebWiring) bindState(sc *SocketConfig) (iface string, mark uint32, active bool) {
 	w.mu.RLock()
 	defer w.mu.RUnlock()
 	iface = w.iface
@@ -213,20 +213,20 @@ func (w *ThroneWiring) bindState(sc *SocketConfig) (iface string, mark uint32, a
 }
 
 // dnsResolution returns the configured outbound resolver and strategy.
-func (w *ThroneWiring) dnsResolution() (dns.Client, DomainStrategy) {
+func (w *RebWiring) dnsResolution() (dns.Client, DomainStrategy) {
 	w.mu.RLock()
 	defer w.mu.RUnlock()
 	return w.dnsResolver, w.dnsStrategy
 }
 
-type throneWiringKey struct{}
+type rebWiringKey struct{}
 
-// ContextWithThroneWiring returns a context carrying the given wiring pointer.
-func ContextWithThroneWiring(ctx context.Context, w *ThroneWiring) context.Context {
-	return context.WithValue(ctx, throneWiringKey{}, w)
+// ContextWithRebWiring returns a context carrying the given wiring pointer.
+func ContextWithRebWiring(ctx context.Context, w *RebWiring) context.Context {
+	return context.WithValue(ctx, rebWiringKey{}, w)
 }
 
-// instanceWiringResolver recovers a *ThroneWiring from the Xray Instance carried
+// instanceWiringResolver recovers a *RebWiring from the Xray Instance carried
 // in a context. Package core registers it at init via SetInstanceWiringResolver;
 // this package cannot import core (import cycle), so the dependency is inverted.
 //
@@ -240,21 +240,21 @@ func ContextWithThroneWiring(ctx context.Context, w *ThroneWiring) context.Conte
 // requires it in these contexts (it panics in MustFromContext otherwise), so
 // resolving the wiring from the Instance works regardless of what a custom
 // config triggers.
-var instanceWiringResolver func(context.Context) *ThroneWiring
+var instanceWiringResolver func(context.Context) *RebWiring
 
 // SetInstanceWiringResolver registers the instance-based wiring fallback used by
-// ThroneWiringFromContext. It is called once by package core at init.
-func SetInstanceWiringResolver(f func(context.Context) *ThroneWiring) {
+// RebWiringFromContext. It is called once by package core at init.
+func SetInstanceWiringResolver(f func(context.Context) *RebWiring) {
 	instanceWiringResolver = f
 }
 
-// ThroneWiringFromContext returns the egress wiring for ctx: the directly-seeded
+// RebWiringFromContext returns the egress wiring for ctx: the directly-seeded
 // context value when present (fast path), otherwise the wiring carried by the
 // Xray Instance in ctx via the registered resolver. It returns nil only when ctx
 // carries no Xray instance at all (e.g. a fully detached dial unrelated to any
 // instance), where there is nothing to bind to anyway.
-func ThroneWiringFromContext(ctx context.Context) *ThroneWiring {
-	if w, ok := ctx.Value(throneWiringKey{}).(*ThroneWiring); ok {
+func RebWiringFromContext(ctx context.Context) *RebWiring {
+	if w, ok := ctx.Value(rebWiringKey{}).(*RebWiring); ok {
 		return w
 	}
 	if resolve := instanceWiringResolver; resolve != nil {
@@ -269,7 +269,7 @@ func ThroneWiringFromContext(ctx context.Context) *ThroneWiring {
 // dependency is inverted exactly as it is for instanceWiringResolver.
 //
 // The dial path used to read both from process globals that InitSystemDialer
-// overwrites on every core.New. Throne builds a second instance for each URL-test
+// overwrites on every core.New. RebConnect builds a second instance for each URL-test
 // batch, so those globals described the test instance while a profile was already
 // running — and kept pointing at its features after it was closed. Reading them off
 // the instance in ctx makes each instance resolve and dial through its own.
@@ -343,7 +343,7 @@ func IsLoopbackAddrPort(address string) bool {
 
 // ParseDomainStrategy maps an Xray-style domainStrategy string (e.g. "UseIP",
 // "UseIPv4v6", "ForceIPv4") to the DomainStrategy enum. Unknown or empty values
-// default to USE_IP, matching Throne's historical outbound-resolution default.
+// default to USE_IP, matching RebConnect's historical outbound-resolution default.
 func ParseDomainStrategy(s string) DomainStrategy {
 	switch strings.ToLower(strings.TrimSpace(s)) {
 	case "asis":

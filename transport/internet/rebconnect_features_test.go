@@ -10,7 +10,7 @@ import (
 )
 
 // Guards the per-instance feature lookup against a regression to the process-global
-// dnsClient/obm: Throne runs a second Xray instance for every URL-test batch, and
+// dnsClient/obm: RebConnect runs a second Xray instance for every URL-test batch, and
 // core.New overwrites those globals, so a dial that reads them resolves through
 // whichever instance was built last (and through a closed one after the test ends).
 

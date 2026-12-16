@@ -88,7 +88,7 @@ func TestBindStreamEgressSwapsPointer(t *testing.T) {
 }
 
 func TestBindStateReportsMark(t *testing.T) {
-	w := &ThroneWiring{}
+	w := &RebWiring{}
 
 	if iface, mark, active := w.bindState(nil); active || iface != "" || mark != 0 {
 		t.Errorf("fresh wiring: got %q/%d/%v, want \"\"/0/false", iface, mark, active)
@@ -108,10 +108,10 @@ func TestBindStateReportsMark(t *testing.T) {
 	}
 }
 
-// A config's own sockopt.interface (Throne's per-profile Bind Interface, #1902) must
+// A config's own sockopt.interface (RebConnect's per-profile Bind Interface, #1902) must
 // survive every rebind, taking only the mark.
 func TestEgressKeepsPinnedInterface(t *testing.T) {
-	w := &ThroneWiring{}
+	w := &RebWiring{}
 	pinned := &MemoryStreamConfig{SocketSettings: &SocketConfig{Interface: "ygg0", Tfo: 1}}
 	// A pin that happens to match the default NIC is still a pin once the default moves.
 	pinnedDefault := &MemoryStreamConfig{SocketSettings: &SocketConfig{Interface: "eth0"}}
@@ -131,7 +131,7 @@ func TestEgressKeepsPinnedInterface(t *testing.T) {
 }
 
 func TestEgressUnpinnedFollowsSetEgress(t *testing.T) {
-	w := &ThroneWiring{}
+	w := &RebWiring{}
 	bare := &MemoryStreamConfig{}
 	w.RegisterOutbound(bare)
 	w.SetEgress("eth0", 42)
@@ -154,7 +154,7 @@ func TestEgressUnpinnedFollowsSetEgress(t *testing.T) {
 // The DialSystem fold-in: bindState hands back a pinned interface so withEgressBind
 // keeps it, while an injected one captured before a rebind is refreshed.
 func TestEgressFoldInKeepsPinnedInterface(t *testing.T) {
-	w := &ThroneWiring{}
+	w := &RebWiring{}
 	w.SetEgress("eth0", 42)
 
 	pin := &SocketConfig{Interface: "ygg0", Mark: 7}
@@ -178,11 +178,11 @@ func TestEgressFoldInKeepsPinnedInterface(t *testing.T) {
 // With no default interface, DialSystem refuses unpinned non-loopback dials but
 // lets pinned ones through.
 func TestEgressGuardSparesPinnedDials(t *testing.T) {
-	w := &ThroneWiring{}
+	w := &RebWiring{}
 	w.SetEgress("eth0", 0)
 	w.SetEgress("", 0)
 	// A dial past the guard then fails on the cancelled context without touching the network.
-	ctx, cancel := context.WithCancel(ContextWithThroneWiring(context.Background(), w))
+	ctx, cancel := context.WithCancel(ContextWithRebWiring(context.Background(), w))
 	cancel()
 	dest := net.TCPDestination(net.ParseAddress("192.0.2.1"), 443)
 

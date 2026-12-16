@@ -15,15 +15,15 @@ func init() {
 	// background-detached context (ToBackgroundDetachedContext) keeping only the
 	// Instance. It holds for any custom-config shape because the Instance is always
 	// present in these contexts (Xray relies on it itself).
-	internet.SetInstanceWiringResolver(func(ctx context.Context) *internet.ThroneWiring {
+	internet.SetInstanceWiringResolver(func(ctx context.Context) *internet.RebWiring {
 		if inst := FromContext(ctx); inst != nil {
-			return inst.throneWiring
+			return inst.rebWiring
 		}
 		return nil
 	})
 
 	// Same inversion for the two features the dial path needs. Reading them off the
-	// instance keeps a second instance (Throne builds one per URL-test batch) from
+	// instance keeps a second instance (RebConnect builds one per URL-test batch) from
 	// taking over resolution and dialerProxy lookups for the one already running,
 	// which is what the InitSystemDialer globals did.
 	internet.SetInstanceFeatureResolver(func(ctx context.Context) (dns.Client, outbound.Manager) {
@@ -47,25 +47,25 @@ func init() {
 // alone. Both are written onto each outbound's SocketConfig, so they are honored
 // on every dial path. Under a sing-box TUN the mark is what exempts egress from
 // auto_redirect's nftables OUTPUT chain, which interface binding does not affect —
-// see ThroneWiring. Instances left unwired (e.g. latency/URL tests) keep the
+// see RebWiring. Instances left unwired (e.g. latency/URL tests) keep the
 // default unbound, unmarked behavior.
 func (s *Instance) SetEgress(name string, mark uint32) {
-	if s.throneWiring != nil {
-		s.throneWiring.SetEgress(name, mark)
+	if s.rebWiring != nil {
+		s.rebWiring.SetEgress(name, mark)
 	}
 }
 
 // A nil resolver disables outbound resolution, so the instance behaves as if no domain strategy were set.
 func (s *Instance) SetOutboundDNS(resolver dns.Client, strategy internet.DomainStrategy) {
-	if s.throneWiring == nil {
+	if s.rebWiring == nil {
 		return
 	}
-	s.throneWiring.SetDNS(resolver, strategy)
+	s.rebWiring.SetDNS(resolver, strategy)
 }
 
-// ClearThroneWiring removes all Throne egress wiring from this instance.
-func (s *Instance) ClearThroneWiring() {
-	if s.throneWiring != nil {
-		s.throneWiring.Clear()
+// ClearRebWiring removes all RebConnect egress wiring from this instance.
+func (s *Instance) ClearRebWiring() {
+	if s.rebWiring != nil {
+		s.rebWiring.Clear()
 	}
 }

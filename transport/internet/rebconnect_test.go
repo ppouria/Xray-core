@@ -56,18 +56,18 @@ func (d *recordingDialer) Dial(_ context.Context, _ net.Address, dest net.Destin
 
 func (d *recordingDialer) DestIpAddress() net.IP { return nil }
 
-// #1892: a throne-dns answer is dialed in order, so connections stay on its first address.
-func TestThroneResolvedDialKeepsAnswerOrder(t *testing.T) {
+// #1892: a rebconnect-dns answer is dialed in order, so connections stay on its first address.
+func TestRebConnectResolvedDialKeepsAnswerOrder(t *testing.T) {
 	prev := effectiveSystemDialer
 	t.Cleanup(func() { effectiveSystemDialer = prev })
 
-	w := &ThroneWiring{}
+	w := &RebWiring{}
 	w.SetDNS(&answerDNSClient{ips: []net.IP{
 		net.ParseIP("192.0.2.1"),
 		net.ParseIP("192.0.2.2"),
 		net.ParseIP("192.0.2.3"),
 	}}, DomainStrategy_USE_IP)
-	ctx := ContextWithThroneWiring(context.Background(), w)
+	ctx := ContextWithRebWiring(context.Background(), w)
 	dest := net.TCPDestination(net.DomainAddress("example.com"), 443)
 
 	cases := []struct {

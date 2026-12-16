@@ -89,10 +89,10 @@ type Instance struct {
 
 	ctx context.Context
 
-	// throneWiring carries post-New egress wiring (dynamic interface finder +
+	// rebWiring carries post-New egress wiring (dynamic interface finder +
 	// outbound DNS resolver). A pointer to it is also seeded into ctx so the
 	// dial path in transport/internet can read it without importing core.
-	throneWiring *internet.ThroneWiring
+	rebWiring *internet.RebWiring
 }
 
 // Instance state
@@ -176,7 +176,7 @@ func New(config *Config) (*Instance, error) {
 }
 
 func NewWithContext(ctx context.Context, config *Config) (*Instance, error) {
-	return newWithWiring(ctx, config, &internet.ThroneWiring{})
+	return newWithWiring(ctx, config, &internet.RebWiring{})
 }
 
 // NewProbe creates a short-lived instance whose pending dials and sockets are retired when ctx is canceled.
@@ -184,11 +184,11 @@ func NewProbe(ctx context.Context, config *Config) (*Instance, error) {
 	if ctx.Done() == nil {
 		return nil, errors.New("a probe needs a cancellable context")
 	}
-	return newWithWiring(ctx, config, &internet.ThroneWiring{Lifetime: ctx})
+	return newWithWiring(ctx, config, &internet.RebWiring{Lifetime: ctx})
 }
 
-func newWithWiring(ctx context.Context, config *Config, wiring *internet.ThroneWiring) (*Instance, error) {
-	server := &Instance{ctx: ctx, throneWiring: wiring}
+func newWithWiring(ctx context.Context, config *Config, wiring *internet.RebWiring) (*Instance, error) {
+	server := &Instance{ctx: ctx, rebWiring: wiring}
 	done, err := initInstanceWithConfig(config, server)
 	if done {
 		return nil, err
@@ -202,10 +202,10 @@ func initInstanceWithConfig(config *Config, server *Instance) (bool, error) {
 		return true, errors.New("failed to reload environment settings").Base(err)
 	}
 
-	// Seed the Throne egress wiring before any handler is created, so every
+	// Seed the RebConnect egress wiring before any handler is created, so every
 	// handler's context (and thus every dial context derived from it) carries
 	// the pointer. The application populates it after New via the Set* methods.
-	server.ctx = internet.ContextWithThroneWiring(server.ctx, server.throneWiring)
+	server.ctx = internet.ContextWithRebWiring(server.ctx, server.rebWiring)
 
 	for _, appSettings := range config.App {
 		settings, err := appSettings.GetInstance()
